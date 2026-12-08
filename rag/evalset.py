@@ -42,3 +42,21 @@ def save(items: list[dict], path: str) -> None:
 
 def load(path: str) -> list[dict]:
     return [json.loads(l) for l in open(path) if l.strip()]
+
+
+def expand_duplicates(items: list[dict], passages: list[Passage]) -> list[dict]:
+    """Count an identical copy of a relevant passage (the library holds duplicate books) as relevant too.
+
+    Without this, a retriever that drops duplicates (LangChain's EnsembleRetriever does) is scored as missing
+    whenever it keeps a different copy than the one the label points at.
+    """
+    key = lambda t: " ".join(t.lower().split())
+    groups: dict[str, list[int]] = defaultdict(list)
+    for p in passages:
+        groups[key(p.text)].append(p.pid)
+    text = {p.pid: key(p.text) for p in passages}
+    out = []
+    for it in items:
+        rel = sorted({q for pid in it["relevant"] for q in groups[text[pid]]})
+        out.append({**it, "relevant": rel})
+    return out

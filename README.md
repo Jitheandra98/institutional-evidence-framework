@@ -189,49 +189,73 @@ worth knowing about, and ten hypotheses that can be tested and killed.
 
 *Built 2026-08-06/07 · Pine Script v6 · sources: 50 books, 16,167 pages, 4.8M words*
 
+## RAG layer (`rag/`): ask the library questions and get cited answers
+
+The evidence base above is also searchable by meaning, not just by keyword. Every answer comes back with book
+and page; an LLM answer is **rejected** if it cites a passage that was not retrieved, and every answer gets a
+grounding score.
+
+| Part | File | What it does |
+|---|---|---|
+| Embeddings | `rag/embed.py` | `all-MiniLM-L6-v2` run locally (no API key, no cost) |
+| Retrieval | `rag/retrieve.py` | BM25, FAISS dense vectors, the same vectors in ChromaDB, hybrid fusion (reciprocal rank fusion), cross-encoder reranking |
+| Frameworks | `rag/frameworks.py` | The same hybrid pipeline rebuilt in **LangChain** and in **LlamaIndex**, on the same vectors, for a like-for-like comparison |
+| Answers | `rag/answer.py` | Extractive answers by default; optional OpenAI / Anthropic backend that must return JSON citations; duplicate passages merged; out-of-library questions refused |
+| Answer quality | `rag/grounding.py` | Per-sentence support check against the cited passages (faithfulness, citation coverage), plus an optional LLM-as-judge |
+| Quantization | `rag/quantize.py` | Int8 dynamic quantization of the embedding model, benchmarked against float32 |
+| Security | `rag/security.py` | API-key auth, per-client rate limiting, input limits, prompt-injection screening of questions, and neutralizing instructions hidden in retrieved text |
+| Evaluation | `rag/evalset.py`, `rag/metrics.py` | Recall@k and MRR on a test set built from the library's own definitions |
+| Service | `rag/api.py` | FastAPI `/search`, `/ask` (with faithfulness score), `/health`, with a cache for repeated questions |
+| Ops | `Dockerfile`, `.github/workflows/ci.yml` | Container image (the private KB is mounted at run time) and tests on every push |
+
+### Retrieval results (9,363 passages, 71 definition questions)
+| Retriever | Recall@1 | Recall@5 | Recall@10 | MRR | ms / query |
+|---|---|---|---|---|---|
+| BM25 (keywords) | 0.52 | 0.70 | 0.77 | 0.60 | 4 |
+| Dense (FAISS, cosine) | 0.59 | 0.82 | 0.86 | 0.69 | 23 |
+| Hybrid: BM25 + dense, RRF (ours) | 0.61 | 0.79 | 0.90 | 0.69 | 16 |
+| ChromaDB (HNSW, same vectors) | 0.56 | 0.76 | 0.80 | 0.65 | 12 |
+| Hybrid + cross-encoder rerank (ours) | 0.89 | 0.96 | 0.96 | 0.92 | 61 |
+| LangChain: FAISS + BM25, EnsembleRetriever | 0.61 | 0.79 | 0.90 | 0.69 | 17 |
+| LlamaIndex: VectorStoreIndex + BM25, QueryFusionRetriever | 0.58 | 0.77 | 0.82 | 0.64 | 112 |
+
+**What the comparison taught us**
+- The cross-encoder reranker is the biggest single gain: first-result accuracy roughly 0.6 → 0.89.
+- **LangChain first scored 0.16 at Recall@1.** Two causes: its `BM25Retriever` splits on spaces only (no lowercasing or
+  punctuation handling), and `EnsembleRetriever` fuses results **by text**, so a passage copied into several books
+  (this library has duplicates) collects one score per copy and outranks the right answer. With the same tokenizer and
+  `id_key="pid"` it matches our hybrid exactly. The scorer also counts identical copies of a relevant passage as relevant,
+  so no retriever is penalised for keeping a different copy.
+- LlamaIndex's fusion lands close to ours but is several times slower per query here.
+- Limits: the questions are labelled automatically ("<term> is …" sentences), so this measures finding definitions,
+  not general answer quality, and the set is small.
+
+### Quantization (embedding model, CPU on an M1 MacBook Air, 8 GB)
+| Model | Size | Passages / s | Recall@1 | Recall@10 |
+|---|---|---|---|---|
+| float32 | 90.9 MB | 417 | 0.59 | 0.86 |
+| int8 (dynamic) | 58.6 MB | 214 | 0.61 | 0.86 |
+
+Int8 cut the model size by 36 % with no loss in retrieval quality, but it was **about 2× slower** on this ARM machine:
+PyTorch's ARM int8 kernels (QNNPACK) lose to Apple's accelerated float maths. On x86 servers with FBGEMM the
+trade-off is usually the opposite, so this is a decision to measure per machine, not assume.
+
+```bash
+pip install -r requirements-rag.txt
+export IEF_KB=/path/to/kb/evidence.jsonl        # private; rebuilt by scripts/ from your own books
+python -m rag.cli ask "how much should I risk per trade?"
+python -m rag.cli eval                            # all retrievers incl. LangChain + LlamaIndex → eval/results.json
+python -m rag.quantize                            # float32 vs int8
+IEF_API_KEY=change-me uvicorn rag.api:app         # http://127.0.0.1:8000/docs  (send X-API-Key)
+pytest -q                                         # 26 tests, no model download needed
+```
+
 ## About
 
 Built by Jitheandra Subramaniam with AI coding agents (Claude Code), directed and reviewed by me. Part of my portfolio: [github.com/Jitheandra98](https://github.com/Jitheandra98).
 
 
 ---
-
-## RAG layer (`rag/`): ask the library questions and get cited answers
-
-The evidence base above is also searchable by meaning, not just by keyword. Every answer comes back
-with book and page, and an LLM answer is **rejected** if it cites a passage that was not retrieved.
-
-| Part | File | What it does |
-|---|---|---|
-| Embeddings | `rag/embed.py` | `all-MiniLM-L6-v2` run locally (no API key, no cost) |
-| Retrieval | `rag/retrieve.py` | BM25 keywords, FAISS dense vectors, the same vectors in ChromaDB, hybrid fusion (reciprocal rank fusion), cross-encoder reranking |
-| Answers | `rag/answer.py` | Extractive answers by default; optional OpenAI / Anthropic backend that must return JSON citations; duplicate passages from copied books are merged; out-of-library questions are refused |
-| Evaluation | `rag/evalset.py`, `rag/metrics.py` | Recall@k and MRR on a test set built from the library's own definitions |
-| Service | `rag/api.py` | FastAPI `/search`, `/ask`, `/health`, with a cache for repeated questions |
-| Ops | `Dockerfile`, `.github/workflows/ci.yml` | Container image (the private KB is mounted at run time) and tests on every push |
-
-### Results on the full library (9,363 passages, 71 definition questions)
-| Retriever | Recall@1 | Recall@5 | Recall@10 | MRR | ms / query |
-|---|---|---|---|---|---|
-| bm25 | 0.49 | 0.70 | 0.77 | 0.59 | 4 |
-| dense | 0.59 | 0.82 | 0.86 | 0.69 | 52 |
-| hybrid | 0.59 | 0.79 | 0.90 | 0.68 | 16 |
-| chroma | 0.56 | 0.79 | 0.83 | 0.66 | 12 |
-| hybrid+rerank | 0.86 | 0.96 | 0.96 | 0.90 | 67 |
-
-What this shows: keyword search finds the right definition first about half the time; meaning-based search
-does better; adding a cross-encoder reranker on top of the hybrid list lifts the first-result hit rate to
-about 86 %, at roughly 4x the latency of hybrid alone. Limits: the test set is labelled automatically
-("<term> is ..." sentences), so it measures finding definitions, not answer quality in general, and it is small.
-
-```bash
-pip install -r requirements-rag.txt
-export IEF_KB=/path/to/kb/evidence.jsonl        # private; rebuilt by scripts/ from your own books
-python -m rag.cli ask "how much should I risk per trade?"
-python -m rag.cli eval                            # writes eval/results.json
-uvicorn rag.api:app                               # http://127.0.0.1:8000/docs
-pytest -q                                         # 15 tests, no model download needed
-```
 
 ---
 © 2026 Jitheandra Subramaniam. All rights reserved. This code is shared for viewing; no license to copy, modify or redistribute it is granted.

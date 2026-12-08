@@ -5,13 +5,24 @@ import os
 from contextlib import asynccontextmanager
 from functools import lru_cache
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from . import answer as ans
-from . import corpus, pipeline
+from . import corpus, grounding, pipeline, security
 
 STATE: dict = {}
+LIMITER = security.RateLimiter(limit=int(os.environ.get("IEF_RATE_LIMIT", "30")), window=60)
+
+
+def guard(request: Request, x_api_key: str | None = Header(default=None)) -> None:
+    try:
+        security.check_api_key(x_api_key)
+    except PermissionError as e:
+        raise HTTPException(401, str(e))
+    client = x_api_key or (request.client.host if request.client else "unknown")
+    if not LIMITER.allow(client):
+        raise HTTPException(429, "rate limit exceeded")
 
 
 @asynccontextmanager
@@ -48,6 +59,7 @@ class AskOut(BaseModel):
     citations: list[Citation]
     refused: bool
     backend: str
+    faithfulness: float
 
 
 @app.get("/health")
@@ -55,8 +67,12 @@ def health() -> dict:
     return {"ok": "r" in STATE}
 
 
-@app.get("/search")
-def search(q: str = Query(min_length=2), k: int = 10, retriever: str | None = None) -> list[dict]:
+@app.get("/search", dependencies=[Depends(guard)])
+def search(q: str = Query(min_length=2), k: int = Query(10, ge=1, le=50), retriever: str | None = None) -> list[dict]:
+    try:
+        q = security.check_question(q)
+    except security.SecurityError as e:
+        raise HTTPException(400, str(e))
     if "r" not in STATE:
         raise HTTPException(503, "index not loaded")
     name = retriever or STATE["default"]
@@ -70,11 +86,18 @@ def search(q: str = Query(min_length=2), k: int = 10, retriever: str | None = No
 def _ask(q: str, backend: str) -> AskOut:
     hits = STATE["r"][STATE["default"]].search(q, 10)
     r = ans.answer(q, hits, backend=backend)
-    return AskOut(question=r.question, answer=r.answer, citations=r.citations, refused=r.refused, backend=r.backend)
+    used = ans.dedupe(hits)[:5]
+    faith = 0.0 if r.refused else grounding.grounding_report(r.answer, used)["faithfulness"]
+    return AskOut(question=r.question, answer=r.answer, citations=r.citations, refused=r.refused, backend=r.backend,
+                  faithfulness=faith)
 
 
-@app.get("/ask", response_model=AskOut)
+@app.get("/ask", response_model=AskOut, dependencies=[Depends(guard)])
 def ask(q: str = Query(min_length=2), backend: str = "extractive") -> AskOut:
+    try:
+        q = security.check_question(q)
+    except security.SecurityError as e:
+        raise HTTPException(400, str(e))
     if "r" not in STATE:
         raise HTTPException(503, "index not loaded")
     try:

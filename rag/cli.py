@@ -22,7 +22,7 @@ def main() -> None:
     a = ap.parse_args()
 
     passages = corpus.load(a.kb)
-    rs = pipeline.build(passages, STEmbedder())
+    rs = pipeline.build(passages, STEmbedder(), frameworks=(a.cmd == "eval"))
     if a.cmd == "ask":
         hits = rs[a.retriever].search(a.question, 10)
         r = ans.answer(a.question, hits, backend=a.backend)
@@ -34,7 +34,7 @@ def main() -> None:
     if not path.exists():
         path.parent.mkdir(exist_ok=True)
         evalset.save(evalset.build(passages), str(path))
-    items = evalset.load(str(path))
+    items = evalset.expand_duplicates(evalset.load(str(path)), passages)
     res = {name: metrics.evaluate(r, items) for name, r in rs.items()}
     Path(a.out).write_text(json.dumps(res, indent=2))
     print(f"{'retriever':16} recall@1 recall@5 recall@10   MRR   ms/query")

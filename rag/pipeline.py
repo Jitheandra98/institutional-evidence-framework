@@ -23,7 +23,8 @@ def cached_vectors(passages: list[Passage], embedder) -> np.ndarray:
     return v
 
 
-def build(passages: list[Passage], embedder, rerank: bool = True, chroma: bool = True, scorer=None) -> dict:
+def build(passages: list[Passage], embedder, rerank: bool = True, chroma: bool = True, scorer=None,
+          frameworks: bool = False) -> dict:
     vec = cached_vectors(passages, embedder)
     bm25 = BM25Retriever(passages)
     dense = DenseRetriever(passages, embedder, vec)
@@ -33,4 +34,9 @@ def build(passages: list[Passage], embedder, rerank: bool = True, chroma: bool =
         out["chroma"] = ChromaRetriever(passages, embedder, vec)
     if rerank:
         out["hybrid+rerank"] = Reranker(hybrid, scorer=scorer)
+    if frameworks:
+        from .frameworks import LangChainHybrid, LlamaIndexHybrid
+
+        out["langchain"] = LangChainHybrid(passages, embedder, vec)
+        out["llamaindex"] = LlamaIndexHybrid(passages, embedder, vec)
     return out
