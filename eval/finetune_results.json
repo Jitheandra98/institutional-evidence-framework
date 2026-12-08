@@ -1,0 +1,67 @@
+{
+  "n_train": 6422,
+  "n_test": 1728,
+  "n_paraphrases": 30,
+  "test_books": 8,
+  "regex_on_paraphrases": {
+    "macro_f1": 0.0,
+    "per_class": {
+      "RULE": 0.0,
+      "DEFINITION": 0.0,
+      "QUANTIFIED": 0.0
+    }
+  },
+  "baseline": {
+    "test": {
+      "macro_f1": 0.966,
+      "per_class": {
+        "RULE": 0.951,
+        "DEFINITION": 0.98,
+        "QUANTIFIED": 0.968
+      }
+    },
+    "paraphrases": {
+      "macro_f1": 0.492,
+      "per_class": {
+        "RULE": 0.5,
+        "DEFINITION": 0.333,
+        "QUANTIFIED": 0.643
+      }
+    },
+    "train_seconds": 1.5
+  },
+  "lora_trainable_share": 0.0109,
+  "lora": {
+    "test": {
+      "macro_f1": 0.977,
+      "per_class": {
+        "RULE": 0.973,
+        "DEFINITION": 0.974,
+        "QUANTIFIED": 0.983
+      }
+    },
+    "paraphrases": {
+      "macro_f1": 0.933,
+      "per_class": {
+        "RULE": 0.952,
+        "DEFINITION": 0.947,
+        "QUANTIFIED": 0.9
+      }
+    },
+    "train_seconds": 264.7,
+    "history": [
+      {
+        "epoch": 1,
+        "loss": 0.29585524895311105,
+        "seconds": 115.40896174998488
+      },
+      {
+        "epoch": 2,
+        "loss": 0.04654573062878556,
+        "seconds": 113.17181587498635
+      }
+    ],
+    "device": "mps",
+    "model": "distilbert-base-uncased"
+  }
+}

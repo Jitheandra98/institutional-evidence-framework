@@ -9,4 +9,5 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install faiss-cpu chromadb rank-bm25 fastapi httpx pytest numpy langchain-community langchain-classic llama-index-core llama-index-retrievers-bm25
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install transformers peft scikit-learn
       - run: pytest -q

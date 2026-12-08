@@ -247,8 +247,37 @@ python -m rag.cli ask "how much should I risk per trade?"
 python -m rag.cli eval                            # all retrievers incl. LangChain + LlamaIndex → eval/results.json
 python -m rag.quantize                            # float32 vs int8
 IEF_API_KEY=change-me uvicorn rag.api:app         # http://127.0.0.1:8000/docs  (send X-API-Key)
-pytest -q                                         # 26 tests, no model download needed
+pytest -q                                         # 31 tests (RAG + fine-tuning), no model download needed
 ```
+
+## Fine-tuned classifier (`finetune/`): LoRA on DistilBERT, plain PyTorch loop
+
+Task: label a passage as **RULE**, **DEFINITION** or **QUANTIFIED**. The labels come from the regex extractor in
+`scripts/mine.py` (weak supervision): sentences it put in two classes are dropped, copies are kept once, and the
+split is **by book**, so no book is in both train and test (6,422 train / 1,728 test sentences,
+8 test books).
+
+Because the training labels were made by rules, scoring well on held-out text partly means "learned the rules".
+So a second test uses **30 hand-written paraphrases** (`finetune/paraphrases.jsonl`, 10 per class) worded so that
+**none** of the original regex patterns match them: only a model that learned the meaning can get them right.
+
+| Model | Held-out books, macro-F1 | 30 paraphrases, macro-F1 | Train time |
+|---|---|---|---|
+| Original regex rules | (they made the labels) | 0.00 | — |
+| TF-IDF + logistic regression | 0.97 | 0.49 | 2 s |
+| **DistilBERT + LoRA** (r=8 on q/v projections, 1.1 % of weights trained, 2 epochs) | **0.98** | **0.93** | 4.4 min (mps, M1 8 GB) |
+
+On ordinary held-out text the cheap baseline is almost as good. On reworded sentences it drops to a coin flip,
+while the fine-tuned transformer keeps 0.93. Limits: 30 paraphrases is a small set, written by the author of
+this code, so treat it as a sanity check rather than a benchmark.
+
+```bash
+pip install -r requirements-finetune.txt
+python -m finetune.run --kb kb/evidence.jsonl      # trains both, writes eval/finetune_results.json, saves the adapter
+```
+The training loop (`finetune/models.py`) is written by hand in PyTorch: class-weighted cross-entropy, AdamW,
+one-cycle learning rate, gradient clipping; PEFT supplies the LoRA layers. Tests build a tiny random DistilBERT,
+so they need no download.
 
 ## About
 
