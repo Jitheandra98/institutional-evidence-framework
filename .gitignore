@@ -1,7 +1,8 @@
-__pycache__/
 *.pyc
-.venv/
 .DS_Store
-library/
+.cache/
+.venv/
+__pycache__/
 corpus/
 kb/
+library/

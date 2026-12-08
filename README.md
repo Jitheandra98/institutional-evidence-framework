@@ -193,4 +193,45 @@ worth knowing about, and ten hypotheses that can be tested and killed.
 
 Built by Jitheandra Subramaniam with AI coding agents (Claude Code), directed and reviewed by me. Part of my portfolio: [github.com/Jitheandra98](https://github.com/Jitheandra98).
 
+
+---
+
+## RAG layer (`rag/`): ask the library questions and get cited answers
+
+The evidence base above is also searchable by meaning, not just by keyword. Every answer comes back
+with book and page, and an LLM answer is **rejected** if it cites a passage that was not retrieved.
+
+| Part | File | What it does |
+|---|---|---|
+| Embeddings | `rag/embed.py` | `all-MiniLM-L6-v2` run locally (no API key, no cost) |
+| Retrieval | `rag/retrieve.py` | BM25 keywords, FAISS dense vectors, the same vectors in ChromaDB, hybrid fusion (reciprocal rank fusion), cross-encoder reranking |
+| Answers | `rag/answer.py` | Extractive answers by default; optional OpenAI / Anthropic backend that must return JSON citations; duplicate passages from copied books are merged; out-of-library questions are refused |
+| Evaluation | `rag/evalset.py`, `rag/metrics.py` | Recall@k and MRR on a test set built from the library's own definitions |
+| Service | `rag/api.py` | FastAPI `/search`, `/ask`, `/health`, with a cache for repeated questions |
+| Ops | `Dockerfile`, `.github/workflows/ci.yml` | Container image (the private KB is mounted at run time) and tests on every push |
+
+### Results on the full library (9,363 passages, 71 definition questions)
+| Retriever | Recall@1 | Recall@5 | Recall@10 | MRR | ms / query |
+|---|---|---|---|---|---|
+| bm25 | 0.49 | 0.70 | 0.77 | 0.59 | 4 |
+| dense | 0.59 | 0.82 | 0.86 | 0.69 | 52 |
+| hybrid | 0.59 | 0.79 | 0.90 | 0.68 | 16 |
+| chroma | 0.56 | 0.79 | 0.83 | 0.66 | 12 |
+| hybrid+rerank | 0.86 | 0.96 | 0.96 | 0.90 | 67 |
+
+What this shows: keyword search finds the right definition first about half the time; meaning-based search
+does better; adding a cross-encoder reranker on top of the hybrid list lifts the first-result hit rate to
+about 86 %, at roughly 4x the latency of hybrid alone. Limits: the test set is labelled automatically
+("<term> is ..." sentences), so it measures finding definitions, not answer quality in general, and it is small.
+
+```bash
+pip install -r requirements-rag.txt
+export IEF_KB=/path/to/kb/evidence.jsonl        # private; rebuilt by scripts/ from your own books
+python -m rag.cli ask "how much should I risk per trade?"
+python -m rag.cli eval                            # writes eval/results.json
+uvicorn rag.api:app                               # http://127.0.0.1:8000/docs
+pytest -q                                         # 15 tests, no model download needed
+```
+
+---
 © 2026 Jitheandra Subramaniam. All rights reserved. This code is shared for viewing; no license to copy, modify or redistribute it is granted.
